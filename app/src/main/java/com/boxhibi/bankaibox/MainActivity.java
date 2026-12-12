@@ -72,7 +72,10 @@ public class MainActivity extends Activity {
         try{readCatalog(prefs.getString("catalog","{\"items\":[]}"),false);}catch(Exception ignored){}
         home();
         String url=getIntent().getStringExtra("catalogUrl"), name=getIntent().getStringExtra("catalogName");
-        if(url!=null&&validHttps(url))browseExternal(name==null?"Catálogo":name,url);
+        String id=getIntent().getStringExtra("archiveId"), title=getIntent().getStringExtra("archiveTitle");
+        if(id!=null&&id.matches("[A-Za-z0-9._-]{1,200}"))resolveArchive(id,title==null?id:title);
+        else if(getIntent().getBooleanExtra("showDownloads",false))downloads();
+        else if(url!=null&&validHttps(url))browseExternal(name==null?"Catálogo":name,url);
     }
     private int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));return d;}
