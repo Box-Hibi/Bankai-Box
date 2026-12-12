@@ -1,23 +1,20 @@
-# Bankai Box
+# Bankai Box 0.2.0
 
-Prototipo Android 0.1.0. Reproductor nativo sin servidor propio ni publicidad integrada.
+Reproductor Android independiente, sin publicidad propia ni servidor propio.
 
-## Funciones
-- Biblioteca inicialmente vacía y sección Mis fuentes: sitios web y enlaces de video directos configurados por el usuario.
-- Streaming MP4, HLS y DASH mediante Media3.
-- Archivos locales mediante el selector del sistema.
-- Búsqueda, favoritos y posición de reproducción local.
-- Descargas MP4 de la demostración mediante Android DownloadManager.
-- Importación de catálogos JSON locales, sin ejecución de código externo.
+- Catálogo remoto de películas de Internet Archive mediante su API de búsqueda y metadatos.
+- Búsqueda de títulos y resolución de MP4 a partir de archivos de obras con licencia abierta declarada.
+- Streaming nativo con Media3 (MP4, HLS, DASH); no se abren páginas web.
+- Fuentes personales: enlaces directos de video y catálogos JSON HTTPS.
+- Biblioteca local, favoritos, posición guardada y archivos locales.
+- Descargas de películas abiertas y reproducción offline mediante Android DownloadManager.
+- Las páginas HTML no son proveedores compatibles; no se incluyen extractores de Cuevana ni código de CloudStream.
 
-No hay proveedor predeterminado. En Mis fuentes se pueden guardar, editar, abrir y eliminar URLs HTTPS. Los sitios web se abren en el navegador externo; los enlaces directos se reproducen en Media3. El catálogo de demostración queda como ejemplo opcional. No incluye extractores de sitios web ni código de CloudStream o Stremio.
+## Catálogo externo
+El endpoint debe devolver JSON con un objeto `items` que contiene una lista de objetos con `title`, `url` (HTTPS directo) y `description` opcional. Utiliza contenido autorizado. Ejemplo en examples/catalog.json.
 
 ## Compilación
-JDK 17, Android SDK 35, Gradle 8.9. Ejecutar `gradle :app:assembleDebug`. En GitHub Actions, descargar el artefacto Bankai-Box-0.1.0.
-
-## Formato de catálogo
-Importar un archivo JSON con un objeto que tenga `items`, lista de objetos con `title`, `url` HTTPS directa y `description` opcional. Solo incluir contenido cuyo acceso se encuentre autorizado. Ejemplo en examples/catalog.json.
+JDK 17, Android SDK 35, Gradle 8.9. `gradle :app:assembleDebug`. Descargar el artefacto Bankai-Box-0.2.0 en Actions.
 
 ## Créditos
-Big Buck Bunny © 2008 Blender Foundation, https://www.bigbuckbunny.org/ — CC BY 3.0, https://creativecommons.org/licenses/by/3.0/.
-Motor: AndroidX Media3.
+AndroidX Media3, Internet Archive (metadatos y archivos; licencias individuales). Ejemplo opcional Big Buck Bunny © 2008 Blender Foundation, CC BY 3.0.
