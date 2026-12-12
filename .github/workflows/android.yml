@@ -31,8 +31,8 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
-      - run: cp app/build/outputs/apk/debug/app-debug.apk Bankai-Box-0.2.0.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk Bankai-Box-0.3.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Bankai-Box-0.2.0
-          path: Bankai-Box-0.2.0.apk
+          name: Bankai-Box-0.3.0
+          path: Bankai-Box-0.3.0.apk
