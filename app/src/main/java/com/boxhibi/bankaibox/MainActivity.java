@@ -71,6 +71,8 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         try{readCatalog(prefs.getString("catalog","{\"items\":[]}"),false);}catch(Exception ignored){}
         home();
+        String url=getIntent().getStringExtra("catalogUrl"), name=getIntent().getStringExtra("catalogName");
+        if(url!=null&&validHttps(url))browseExternal(name==null?"Catálogo":name,url);
     }
     private int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));return d;}
