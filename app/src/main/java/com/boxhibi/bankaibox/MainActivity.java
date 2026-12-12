@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
                 if(best==null)throw new IOException("Esta obra no tiene MP4 disponible");
                 String url=ARCHIVE+"/download/"+Uri.encode(id)+"/"+Uri.encode(best,"/");
                 String credit=metadata.optString("creator","Internet Archive")+" · "+metadata.optString("licenseurl");
-                runOnUiThread(()->{if(visible(token)){progress.dismiss();play(new Video(title,url,credit,false));}});
+                runOnUiThread(()->{if(visible(token)){progress.dismiss();play(new Video(title,url,credit,true));}});
             }catch(Exception e){runOnUiThread(()->{if(visible(token)){progress.dismiss();toast(e.getMessage());}});}
         });
     }
@@ -280,6 +280,7 @@ public class MainActivity extends Activity {
         add(root,button("‹ Biblioteca",this::home));
         TextView heading=text(v.title,20,TEXT);heading.setPadding(dp(12),dp(8),dp(12),dp(8));add(root,heading);
         add(root,text(v.description,12,MUTED));
+        if(v.downloadable)add(root,button("Descargar película",()->download(v)));
         PlayerView view=new PlayerView(this);root.addView(view,new LinearLayout.LayoutParams(-1,0,1));
         player=new ExoPlayer.Builder(this).build();view.setPlayer(player);
         player.addListener(new Player.Listener(){
@@ -295,31 +296,46 @@ public class MainActivity extends Activity {
         }
     }
     private void release(){if(player!=null){savePosition();player.release();player=null;}resume=false;}
+    private JSONObject downloadRegistry(){
+        try{return new JSONObject(prefs.getString("downloadRegistry","{}"));}catch(JSONException e){return new JSONObject();}
+    }
+    private void saveDownloads(JSONObject data){prefs.edit().putString("downloadRegistry",data.toString()).apply();}
     private void download(Video v){
         if(!v.downloadable)return;
         try{
             DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
-            long previous=prefs.getLong("download:"+v.url,-1);
-            if(previous!=-1){toast("Ya existe una descarga; revísala en Descargas");return;}
+            JSONObject list=downloadRegistry();
+            if(list.has(v.url)){toast("Ya existe una descarga; revísala en Descargas");return;}
             DownloadManager.Request req=new DownloadManager.Request(Uri.parse(v.url)).setTitle(v.title).setMimeType("video/mp4").setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MOVIES,"big-buck-bunny-"+System.currentTimeMillis()+".mp4");
-            long id=dm.enqueue(req);prefs.edit().putLong("download:"+v.url,id).apply();toast("Descarga iniciada");
+            req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MOVIES,"bankai-"+UUID.randomUUID()+".mp4");
+            long id=dm.enqueue(req);
+            JSONObject item=new JSONObject();item.put("title",v.title);item.put("id",id);item.put("description",v.description);list.put(v.url,item);saveDownloads(list);toast("Descarga iniciada");
         }catch(Exception e){toast("No se pudo descargar: "+e.getMessage());}
     }
     private void downloads(){
-        DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);long id=prefs.getLong("download:"+DEMO,-1);
-        if(id<0){toast("No hay descargas");return;}
+        JSONObject registry=downloadRegistry();ArrayList<String> keys=new ArrayList<>(),titles=new ArrayList<>();
+        Iterator<String> iterator=registry.keys();
+        while(iterator.hasNext()){String key=iterator.next();JSONObject item=registry.optJSONObject(key);if(item!=null){keys.add(key);titles.add(item.optString("title","Video"));}}
+        long old=prefs.getLong("download:"+DEMO,-1);
+        if(old>=0&&!registry.has(DEMO)){try{JSONObject item=new JSONObject();item.put("title","Big Buck Bunny");item.put("id",old);item.put("description","Blender Foundation · CC BY 3.0");registry.put(DEMO,item);saveDownloads(registry);prefs.edit().remove("download:"+DEMO).apply();keys.add(DEMO);titles.add("Big Buck Bunny");}catch(JSONException ignored){}}
+        if(keys.isEmpty()){toast("No hay descargas");return;}
+        new AlertDialog.Builder(this).setTitle("Descargas").setItems(titles.toArray(new String[0]),(d,w)->downloadDetails(keys.get(w))).setNegativeButton("Cerrar",null).show();
+    }
+    private void downloadDetails(String key){
+        JSONObject registry=downloadRegistry(),item=registry.optJSONObject(key);if(item==null)return;
+        String title=item.optString("title","Video"),description=item.optString("description","Descarga local");long id=item.optLong("id",-1);
+        DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
         String message="No disponible";boolean complete=false;
         try(Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
             if(c!=null&&c.moveToFirst()){
-                int status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                complete=status==DownloadManager.STATUS_SUCCESSFUL;
+                int status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));complete=status==DownloadManager.STATUS_SUCCESSFUL;
                 long done=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
                 message=complete?"Completada":status==DownloadManager.STATUS_FAILED?"Fallida":total>0?(done*100/total)+" %":"En espera / descargando";
             }
         }catch(Exception ignored){}
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Big Buck Bunny").setMessage(message).setNegativeButton("Cerrar",null).setNeutralButton("Eliminar",(d,w)->{dm.remove(id);prefs.edit().remove("download:"+DEMO).apply();});
-        if(complete)dialog.setPositiveButton("Ver offline",(d,w)->{Uri uri=dm.getUriForDownloadedFile(id);if(uri!=null)play(new Video("Big Buck Bunny",uri.toString(),"Descarga local",false));else toast("Archivo no disponible");});
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Volver",(d,w)->downloads()).setNeutralButton("Eliminar",(d,w)->{dm.remove(id);registry.remove(key);saveDownloads(registry);downloads();});
+        if(complete)dialog.setPositiveButton("Ver offline",(d,w)->{Uri uri=dm.getUriForDownloadedFile(id);if(uri!=null)play(new Video(title,uri.toString(),description,false));else toast("Archivo no disponible");});
+        else dialog.setPositiveButton("Actualizar",(d,w)->downloadDetails(key));
         dialog.show();
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
