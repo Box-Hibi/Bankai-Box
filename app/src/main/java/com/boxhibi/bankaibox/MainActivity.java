@@ -22,6 +22,15 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.SimpleCache;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.database.StandaloneDatabaseProvider;
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.ui.PlayerView;
 import org.json.*;
 import java.io.*;
@@ -31,7 +40,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.*;
 
+@UnstableApi
 public class MainActivity extends Activity {
+    private static SimpleCache streamCache;
+    private final Map<String,List<String>> alternatives=new HashMap<>();
+    private int retryCount=0;
+    private String activePage="home";
     private static final int PICK_VIDEO=11, PICK_CATALOG=12;
     private static final String DEMO="https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
     private static final int BG=0xff101016, PANEL=0xff20202b, TEXT=0xfff4f1fa, MUTED=0xffb3adbf, ACCENT=0xffc084fc;
@@ -57,7 +71,6 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         try{readCatalog(prefs.getString("catalog","{\"items\":[]}"),false);}catch(Exception ignored){}
         home();
-        if(catalog.isEmpty())browseArchive();
     }
     private int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));return d;}
@@ -65,26 +78,91 @@ public class MainActivity extends Activity {
     private TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
     private Button button(String s,Runnable run){Button b=new Button(this);b.setText(s);b.setTextColor(TEXT);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(PANEL));b.setOnClickListener(v->run.run());return b;}
     private void add(LinearLayout l,View v){l.addView(v,new LinearLayout.LayoutParams(-1,-2));}
+    private void page(String title,String selected){
+        screenToken++;browsing=true;release();playingScreen=false;current=null;activePage=selected;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        root=column();root.setBackgroundColor(BG);root.setPadding(dp(16),dp(12),dp(16),dp(6));setContentView(root);
+        TextView brand=text(title,26,ACCENT);brand.setTypeface(null,Typeface.BOLD);add(root,brand);
+    }
+    private void navigation(){
+        LinearLayout nav=new LinearLayout(this);nav.setPadding(0,dp(8),0,0);
+        String[] names={"Inicio","Explorar","Biblioteca","Más"},ids={"home","explore","library","more"};
+        Runnable[] actions={this::home,this::explore,()->library(false),this::more};
+        for(int i=0;i<names.length;i++){
+            Button item=button(names[i],actions[i]);item.setTextSize(12);item.setPadding(dp(2),0,dp(2),0);
+            if(ids[i].equals(activePage))item.setTextColor(ACCENT);
+            nav.addView(item,new LinearLayout.LayoutParams(0,dp(54),1));
+        }add(root,nav);
+    }
+    private LinearLayout scrollBody(){
+        ScrollView scroll=new ScrollView(this);LinearLayout body=column();scroll.addView(body);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));return body;
+    }
+    private void tile(LinearLayout body,String title,String description,String action,Runnable run){
+        LinearLayout card=column();card.setBackground(bg(PANEL));card.setPadding(dp(14),dp(12),dp(14),dp(10));
+        TextView heading=text(title,20,TEXT);heading.setTypeface(null,Typeface.BOLD);add(card,heading);add(card,text(description,13,MUTED));add(card,button(action,run));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(12);body.addView(card,p);
+    }
+    private boolean installed(String id){return prefs.getBoolean("extension:"+id,true);}
     private void home(){
-        screenToken++;browsing=false;release();playingScreen=false;current=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        root=column();root.setBackgroundColor(BG);root.setPadding(dp(18),dp(12),dp(18),dp(12));setContentView(root);
-        TextView brand=text("BANKAI BOX",28,ACCENT);brand.setTypeface(null,Typeface.BOLD);add(root,brand);
-        add(root,text("Tu cine, a tu manera",14,MUTED));
-        add(root,button("Explorar películas · Internet Archive",this::browseArchive));
-        add(root,button("Cargar catálogo por URL",this::remoteCatalogDialog));
+        page("BANKAI BOX","home");
+        add(root,text("Películas y animación · Streaming",14,MUTED));
+        LinearLayout body=scrollBody();
+        if(installed("archive"))tile(body,"Películas","Catálogo de cine abierto","Explorar",this::browseArchive);
+        if(installed("blender"))tile(body,"Animación y cortometrajes","Blender Open Movies · 5 títulos","Ver catálogo",this::browseBlender);
+        if(!catalog.isEmpty())tile(body,"Tu biblioteca",catalog.size()+" títulos guardados","Abrir",()->library(false));
+        if(!installed("archive")&&!installed("blender"))tile(body,"Elige tus proveedores","Instala una extensión para comenzar","Explorar",this::explore);
+        navigation();
+    }
+    private void library(boolean favorites){
+        page("Biblioteca","library");onlyFavorites=favorites;
         EditText search=new EditText(this);search.setSingleLine(true);search.setTextColor(TEXT);search.setHintTextColor(MUTED);search.setHint("Buscar en biblioteca");search.setText(query);add(root,search);
-        LinearLayout actions=new LinearLayout(this);
-        actions.addView(button("Abrir archivo",()->pick("video/*",PICK_VIDEO)),new LinearLayout.LayoutParams(0,-2,1));
-        actions.addView(button("Abrir enlace",this::direct),new LinearLayout.LayoutParams(0,-2,1));add(root,actions);
-        LinearLayout second=new LinearLayout(this);
-        second.addView(button("Importar catálogo",()->pick("application/json",PICK_CATALOG)),new LinearLayout.LayoutParams(0,-2,1));
-        second.addView(button(onlyFavorites?"Ver todos":"Favoritos",()->{onlyFavorites=!onlyFavorites;home();}),new LinearLayout.LayoutParams(0,-2,1));add(root,second);
-        LinearLayout sourcesRow=new LinearLayout(this);
-        sourcesRow.addView(button("Mis fuentes",this::sources),new LinearLayout.LayoutParams(0,-2,1));
-        sourcesRow.addView(button("Descargas",this::downloads),new LinearLayout.LayoutParams(0,-2,1));add(root,sourcesRow);
-        ScrollView scroll=new ScrollView(this);results=column();scroll.addView(results);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){query=s.toString();render();}public void afterTextChanged(Editable e){}});
-        render();
+        add(root,button(onlyFavorites?"Ver todos":"Favoritos",()->library(!onlyFavorites)));
+        results=scrollBody();search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){query=s.toString();render();}public void afterTextChanged(Editable e){}});render();navigation();
+    }
+    private void more(){
+        page("Más","more");LinearLayout body=scrollBody();
+        add(body,button("Descargas",this::downloads));add(body,button("Abrir archivo local",()->pick("video/*",PICK_VIDEO)));
+        add(body,button("Importar catálogo JSON",()->pick("application/json",PICK_CATALOG)));add(body,button("Mis fuentes personalizadas",this::sources));navigation();
+    }
+    private void explore(){exploreTab(false);}
+    private void exploreTab(boolean extensions){
+        page("Explorar","explore");LinearLayout tabs=new LinearLayout(this);
+        tabs.addView(button("Fuentes",()->exploreTab(false)),new LinearLayout.LayoutParams(0,-2,1));
+        tabs.addView(button("Extensiones",()->exploreTab(true)),new LinearLayout.LayoutParams(0,-2,1));add(root,tabs);
+        EditText filter=new EditText(this);filter.setSingleLine(true);filter.setHint(extensions?"Buscar extensiones":"Buscar fuentes");filter.setTextColor(TEXT);filter.setHintTextColor(MUTED);add(root,filter);
+        LinearLayout body=scrollBody();
+        Runnable draw=()->{
+            body.removeAllViews();String term=filter.getText().toString().toLowerCase(Locale.ROOT).trim();
+            String[] ids={"archive","blender"},names={"Internet Archive","Blender Open Movies"},desc={"Películas · Catálogo remoto","Animación · Películas abiertas"};
+            Runnable[] open={this::browseArchive,this::browseBlender};
+            for(int i=0;i<ids.length;i++){
+                final int j=i;boolean enabled=installed(ids[i]);
+                if(!(names[i]+" "+desc[i]).toLowerCase(Locale.ROOT).contains(term)||(!extensions&&!enabled))continue;
+                if(extensions)tile(body,names[i],desc[i]+(enabled?" · Instalada":" · Disponible"),enabled?"Desinstalar":"Instalar",()->{prefs.edit().putBoolean("extension:"+ids[j],!installed(ids[j])).apply();exploreTab(true);});
+                else tile(body,names[i],desc[i],"Abrir",open[i]);
+            }
+            if(!extensions){
+                JSONArray list=sourceList();for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;String name=item.optString("name"),url=item.optString("url");boolean direct=item.optBoolean("direct");if(!name.toLowerCase(Locale.ROOT).contains(term))continue;
+                    tile(body,name,direct?"Video directo":"Catálogo JSON","Abrir",()->{if(direct)play(new Video(name,url,"Fuente personal",false));else loadRemoteCatalog(url);});
+                }
+                if(term.isEmpty())add(body,button("Gestionar fuentes",this::sources));
+            }else if(term.isEmpty())add(body,button("Añadir proveedor JSON",()->editSource(-1)));
+            if(body.getChildCount()==0)add(body,text("Sin resultados",15,MUTED));
+        };
+        filter.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){draw.run();}public void afterTextChanged(Editable e){}});draw.run();navigation();
+    }
+    private void browseBlender(){
+        page("Animación y cortometrajes","explore");LinearLayout body=scrollBody();
+        String base="https://upload.wikimedia.org/wikipedia/commons/transcoded/";
+        String[][] films={
+            {"Sintel",base+"f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.720p.vp9.webm","2010 · Fantasía · CC BY 3.0"},
+            {"Spring",base+"a/a5/Spring_-_Blender_Open_Movie.webm/Spring_-_Blender_Open_Movie.webm.720p.vp9.webm","2019 · Fantasía · CC BY 4.0"},
+            {"Tears of Steel","https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov","2012 · Ciencia ficción · CC BY 3.0"},
+            {"Elephants Dream","https://download.blender.org/ED/elephantsdream-720-h264-st-aac.mov","2006 · Fantasía · CC BY 2.5"},
+            {"Big Buck Bunny",DEMO,"2008 · Comedia · CC BY 3.0"}};
+        for(String[] film:films)tile(body,film[0],film[2],"Reproducir",()->play(new Video(film[0],film[1],"Blender Foundation · "+film[2],true)));
+        navigation();
     }
     private void render(){
         results.removeAllViews();add(results,text(onlyFavorites?"Favoritos":"Biblioteca",20,TEXT));
@@ -138,7 +216,7 @@ public class MainActivity extends Activity {
             String n=name.getText().toString().trim(),u=url.getText().toString().trim();
             if(n.isEmpty()){name.setError("Escribe un nombre");return;}
             if(!validHttps(u)){url.setError("Introduce una URL HTTPS válida");return;}
-            try{JSONObject item=new JSONObject();item.put("name",n);item.put("url",u);item.put("direct",directVideo.isChecked());if(index<0)a.put(item);else a.put(index,item);saveSources(a);d.dismiss();sources();}catch(JSONException e){toast("No se pudo guardar la fuente");}
+            try{JSONObject item=new JSONObject();item.put("name",n);item.put("url",u);item.put("direct",directVideo.isChecked());if(index<0)a.put(item);else a.put(index,item);saveSources(a);d.dismiss();exploreTab(false);}catch(JSONException e){toast("No se pudo guardar la fuente");}
         }));d.show();
     }
     private JSONObject fetchJson(String address,int limit)throws Exception{
@@ -169,22 +247,19 @@ public class MainActivity extends Activity {
         network.execute(()->{
             try{
                 JSONObject data=fetchJson(url,1024*1024);
-                runOnUiThread(()->{if(!visible(token))return;progress.dismiss();try{readCatalog(data.toString(),true);home();toast("Catálogo actualizado");}catch(Exception e){toast("Formato de catálogo incompatible");}});
+                runOnUiThread(()->{if(!visible(token))return;progress.dismiss();try{readCatalog(data.toString(),true);library(false);toast("Catálogo actualizado");}catch(Exception e){toast("Formato de catálogo incompatible");}});
             }catch(Exception e){runOnUiThread(()->{if(visible(token)){progress.dismiss();toast("No se pudo cargar el catálogo: "+e.getMessage());}});}
         });
     }
     private void browseArchive(){
-        release();playingScreen=false;browsing=true;current=null;
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        root=column();root.setBackgroundColor(BG);root.setPadding(dp(16),dp(10),dp(16),dp(10));setContentView(root);
-        add(root,button("‹ Biblioteca",this::home));add(root,text("Explorar películas",25,ACCENT));
+        page("Películas","explore");
         add(root,text("Internet Archive · obras con licencia abierta o de dominio público",13,MUTED));
         EditText field=new EditText(this);field.setSingleLine(true);field.setHint("Buscar título");field.setTextColor(TEXT);field.setHintTextColor(MUTED);field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);add(root,field);
         ScrollView scroll=new ScrollView(this);LinearLayout remote=column();scroll.addView(remote);
         add(root,button("Buscar",()->searchArchive(field.getText().toString(),remote)));
         field.setOnEditorActionListener((v,action,event)->{if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){searchArchive(field.getText().toString(),remote);return true;}return false;});
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        searchArchive("",remote);
+        navigation();searchArchive("",remote);
     }
     private void searchArchive(String queryText,LinearLayout target){
         long token=++screenToken;
@@ -225,17 +300,23 @@ public class MainActivity extends Activity {
                 JSONObject metadata=data.getJSONObject("metadata");
                 if(!openLicense(metadata.optString("licenseurl")))throw new IOException("No se pudo confirmar la licencia de esta obra");
                 if("true".equalsIgnoreCase(metadata.optString("access-restricted-item")))throw new IOException("Acceso restringido");
-                JSONArray files=data.getJSONArray("files");String best=null;long bestSize=0;
+                JSONArray files=data.getJSONArray("files");ArrayList<JSONObject> candidates=new ArrayList<>();
                 for(int i=0;i<files.length();i++){
                     JSONObject file=files.optJSONObject(i);if(file==null)continue;
-                    String name=file.optString("name");
-                    if(!name.toLowerCase(Locale.ROOT).endsWith(".mp4")||"true".equalsIgnoreCase(file.optString("private"))||name.toLowerCase(Locale.ROOT).contains("sample"))continue;
-                    long size=file.optLong("size",0);if(best==null||size>bestSize){best=name;bestSize=size;}
+                    String name=file.optString("name").toLowerCase(Locale.ROOT);
+                    if(!name.endsWith(".mp4")||"true".equalsIgnoreCase(file.optString("private"))||name.contains("sample")||name.contains("trailer")||name.contains("preview"))continue;
+                    candidates.add(file);
                 }
-                if(best==null)throw new IOException("Esta obra no tiene MP4 disponible");
-                String url=ARCHIVE+"/download/"+Uri.encode(id)+"/"+Uri.encode(best,"/");
-                String credit=metadata.optString("creator","Internet Archive")+" · "+metadata.optString("licenseurl");
-                runOnUiThread(()->{if(visible(token)){progress.dismiss();play(new Video(title,url,credit,true));}});
+                candidates.sort(Comparator.comparingInt((JSONObject file)->{
+                    String name=file.optString("name").toLowerCase(Locale.ROOT),format=file.optString("format").toLowerCase(Locale.ROOT);
+                    if(name.contains("480p")||name.contains("360p")||format.contains("512kb"))return 0;
+                    if(name.contains("720p")||format.contains("h.264")||format.contains("mpeg4"))return 1;
+                    return 2;
+                }).thenComparingLong(file->{long size=file.optLong("size",0);return size>0?size:Long.MAX_VALUE;}));
+                if(candidates.isEmpty())throw new IOException("Esta obra no tiene MP4 disponible");
+                ArrayList<String> urls=new ArrayList<>();for(JSONObject candidate:candidates)urls.add(ARCHIVE+"/download/"+Uri.encode(id)+"/"+Uri.encode(candidate.optString("name"),"/"));
+                String url=urls.get(0),credit=metadata.optString("creator","Internet Archive")+" · "+metadata.optString("licenseurl");
+                runOnUiThread(()->{if(visible(token)){progress.dismiss();alternatives.put(url,urls);play(new Video(title,url,credit,true));}});
             }catch(Exception e){runOnUiThread(()->{if(visible(token)){progress.dismiss();toast(e.getMessage());}});}
         });
     }
@@ -259,7 +340,7 @@ public class MainActivity extends Activity {
                 if(in==null)throw new IOException("Archivo no disponible");
                 ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;
                 while((n=in.read(b))!=-1){if(out.size()+n>1024*1024)throw new IOException("Catálogo demasiado grande");out.write(b,0,n);}
-                readCatalog(out.toString("UTF-8"),true);home();toast("Catálogo importado");
+                readCatalog(out.toString("UTF-8"),true);library(false);toast("Catálogo importado");
             }catch(Exception e){toast("Catálogo inválido: "+e.getMessage());}
         }
     }
@@ -274,7 +355,7 @@ public class MainActivity extends Activity {
         catalog.addAll(imported);
     }
     private void play(Video v){
-        screenToken++;browsing=false;release();current=v;playingScreen=true;
+        screenToken++;browsing=false;release();current=v;playingScreen=true;retryCount=0;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         root=column();root.setBackgroundColor(Color.BLACK);setContentView(root);
         add(root,button("‹ Biblioteca",this::home));
@@ -282,9 +363,28 @@ public class MainActivity extends Activity {
         add(root,text(v.description,12,MUTED));
         if(v.downloadable)add(root,button("Descargar película",()->download(v)));
         PlayerView view=new PlayerView(this);root.addView(view,new LinearLayout.LayoutParams(-1,0,1));
-        player=new ExoPlayer.Builder(this).build();view.setPlayer(player);
+        DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory().setConnectTimeoutMs(10000).setReadTimeoutMs(20000).setUserAgent("BankaiBox/0.3");
+        DefaultDataSource.Factory upstream=new DefaultDataSource.Factory(this,http);
+        androidx.media3.datasource.DataSource.Factory dataSource=upstream;
+        if(validHttps(v.url)){
+            try{
+                if(streamCache==null)streamCache=new SimpleCache(new File(getCacheDir(),"stream-v1"),new LeastRecentlyUsedCacheEvictor(192L*1024*1024),new StandaloneDatabaseProvider(getApplicationContext()));
+                dataSource=new CacheDataSource.Factory().setCache(streamCache).setUpstreamDataSourceFactory(upstream).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+            }catch(Exception ignored){}
+        }
+        DefaultLoadControl load=new DefaultLoadControl.Builder().setBufferDurationsMs(15000,45000,1500,3000).build();
+        player=new ExoPlayer.Builder(this).setLoadControl(load).setMediaSourceFactory(new DefaultMediaSourceFactory(dataSource)).build();
+        view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);view.setPlayer(player);
+        add(root,button("Reintentar reproducción",()->{if(player!=null){player.prepare();player.play();}}));
         player.addListener(new Player.Listener(){
-            @Override public void onPlayerError(PlaybackException error){toast("Error de reproducción: "+error.getErrorCodeName());}
+            @Override public void onPlayerError(PlaybackException error){
+                if(player==null||current==null)return;
+                List<String> urls=alternatives.get(v.url);
+                if(urls!=null&&retryCount+1<urls.size()&&retryCount<3){
+                    long position=Math.max(0,player.getCurrentPosition());String next=urls.get(++retryCount);
+                    toast("Probando otra calidad…");player.setMediaItem(MediaItem.fromUri(next),position);player.prepare();player.play();
+                }else toast("No se pudo reproducir: "+error.getErrorCodeName()+". Puedes reintentar.");
+            }
             @Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED&&current!=null)prefs.edit().remove("pos:"+current.url).apply();}
         });
         player.setMediaItem(MediaItem.fromUri(v.url));player.prepare();player.seekTo(prefs.getLong("pos:"+v.url,0));player.play();
@@ -307,7 +407,8 @@ public class MainActivity extends Activity {
             JSONObject list=downloadRegistry();
             if(list.has(v.url)){toast("Ya existe una descarga; revísala en Descargas");return;}
             DownloadManager.Request req=new DownloadManager.Request(Uri.parse(v.url)).setTitle(v.title).setMimeType("video/mp4").setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MOVIES,"bankai-"+UUID.randomUUID()+".mp4");
+            String ext=Uri.parse(v.url).getLastPathSegment();ext=ext!=null&&ext.endsWith(".webm")?".webm":ext!=null&&ext.endsWith(".mov")?".mov":".mp4";
+            req.setMimeType(ext.equals(".webm")?"video/webm":ext.equals(".mov")?"video/quicktime":"video/mp4");req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MOVIES,"bankai-"+UUID.randomUUID()+ext);
             long id=dm.enqueue(req);
             JSONObject item=new JSONObject();item.put("title",v.title);item.put("id",id);item.put("description",v.description);list.put(v.url,item);saveDownloads(list);toast("Descarga iniciada");
         }catch(Exception e){toast("No se pudo descargar: "+e.getMessage());}
@@ -342,5 +443,5 @@ public class MainActivity extends Activity {
     @Override protected void onStop(){if(player!=null){savePosition();resume=player.getPlayWhenReady();player.pause();}super.onStop();}
     @Override protected void onStart(){super.onStart();if(player!=null&&resume){player.play();resume=false;}}
     @Override protected void onDestroy(){screenToken++;network.shutdownNow();release();super.onDestroy();}
-    @Override public void onBackPressed(){if(playingScreen||browsing)home();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(playingScreen||!"home".equals(activePage))home();else super.onBackPressed();}
 }
