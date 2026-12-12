@@ -46,7 +46,6 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs=getSharedPreferences("bankai",MODE_PRIVATE);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        catalog.add(new Video("Big Buck Bunny",DEMO,"Blender Foundation · CC BY 3.0 · Película de prueba",true));
         try{readCatalog(prefs.getString("catalog","{\"items\":[]}"),false);}catch(Exception ignored){}
         home();
     }
@@ -68,7 +67,9 @@ public class MainActivity extends Activity {
         LinearLayout second=new LinearLayout(this);
         second.addView(button("Importar catálogo",()->pick("application/json",PICK_CATALOG)),new LinearLayout.LayoutParams(0,-2,1));
         second.addView(button(onlyFavorites?"Ver todos":"Favoritos",()->{onlyFavorites=!onlyFavorites;home();}),new LinearLayout.LayoutParams(0,-2,1));add(root,second);
-        add(root,button("Descargas",this::downloads));
+        LinearLayout sourcesRow=new LinearLayout(this);
+        sourcesRow.addView(button("Mis fuentes",this::sources),new LinearLayout.LayoutParams(0,-2,1));
+        sourcesRow.addView(button("Descargas",this::downloads),new LinearLayout.LayoutParams(0,-2,1));add(root,sourcesRow);
         ScrollView scroll=new ScrollView(this);results=column();scroll.addView(results);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){query=s.toString();render();}public void afterTextChanged(Editable e){}});
         render();
@@ -89,7 +90,44 @@ public class MainActivity extends Activity {
             if(v.downloadable)add(card,button("Descargar",()->download(v)));
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(10);results.addView(card,p);
         }
-        if(count==0)add(results,text("No se encontraron títulos.",16,MUTED));
+        if(count==0)add(results,text(query.isEmpty()?"Tu biblioteca está vacía. Añade tus fuentes o importa un catálogo.":"No se encontraron títulos.",16,MUTED));
+    }
+    private JSONArray sourceList(){
+        try{return new JSONArray(prefs.getString("sources","[]"));}catch(JSONException e){return new JSONArray();}
+    }
+    private void saveSources(JSONArray a){prefs.edit().putString("sources",a.toString()).apply();}
+    private void sources(){
+        JSONArray a=sourceList();
+        LinearLayout body=column();body.setPadding(dp(16),dp(6),dp(16),dp(6));
+        add(body,text("Guarda tus páginas favoritas. Los sitios web se abren en el navegador; los videos directos se reproducen en Bankai Box.",14,MUTED));
+        ScrollView scroll=new ScrollView(this);scroll.addView(body);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Mis fuentes").setView(scroll).setNegativeButton("Cerrar",null).setPositiveButton("Añadir fuente",(d,w)->editSource(-1)).create();
+        for(int i=0;i<a.length();i++){
+            JSONObject item=a.optJSONObject(i);if(item==null)continue;
+            final int index=i;String name=item.optString("name"),url=item.optString("url");boolean directVideo=item.optBoolean("direct");
+            add(body,text(name,18,TEXT));add(body,text(url,12,MUTED));
+            LinearLayout buttons=new LinearLayout(this);
+            buttons.addView(button("Abrir",()->{dialog.dismiss();if(directVideo){play(new Video(name,url,"Fuente personal",false));}else{try{Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url));intent.addCategory(Intent.CATEGORY_BROWSABLE);startActivity(intent);}catch(Exception e){toast("No se encontró navegador");}}}),new LinearLayout.LayoutParams(0,-2,1));
+            buttons.addView(button("Editar",()->{dialog.dismiss();editSource(index);}),new LinearLayout.LayoutParams(0,-2,1));
+            buttons.addView(button("Eliminar",()->{dialog.dismiss();new AlertDialog.Builder(this).setTitle("Eliminar "+name+"?").setNegativeButton("Cancelar",(d,w)->sources()).setPositiveButton("Eliminar",(d,w)->{JSONArray list=sourceList();list.remove(index);saveSources(list);sources();}).show();}),new LinearLayout.LayoutParams(0,-2,1));add(body,buttons);
+        }
+        if(a.length()==0)add(body,text("Todavía no hay fuentes.",16,TEXT));
+        dialog.show();
+    }
+    private void editSource(int index){
+        JSONArray a=sourceList();JSONObject existing=index>=0?a.optJSONObject(index):null;
+        LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText name=new EditText(this);name.setSingleLine();name.setHint("Nombre de la fuente");add(fields,name);
+        EditText url=new EditText(this);url.setSingleLine();url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);url.setHint("https://...");add(fields,url);
+        CheckBox directVideo=new CheckBox(this);directVideo.setText("Es un enlace directo de video (MP4, HLS o DASH)");add(fields,directVideo);
+        if(existing!=null){name.setText(existing.optString("name"));url.setText(existing.optString("url"));directVideo.setChecked(existing.optBoolean("direct"));}
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(index<0?"Añadir fuente":"Editar fuente").setView(fields).setNegativeButton("Cancelar",(x,w)->sources()).setPositiveButton("Guardar",null).create();
+        d.setOnShowListener(x->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String n=name.getText().toString().trim(),u=url.getText().toString().trim();
+            if(n.isEmpty()){name.setError("Escribe un nombre");return;}
+            if(!validHttps(u)){url.setError("Introduce una URL HTTPS válida");return;}
+            try{JSONObject item=new JSONObject();item.put("name",n);item.put("url",u);item.put("direct",directVideo.isChecked());if(index<0)a.put(item);else a.put(index,item);saveSources(a);d.dismiss();sources();}catch(JSONException e){toast("No se pudo guardar la fuente");}
+        }));d.show();
     }
     private void pick(String type,int code){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType(type);i.addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(i,code);}catch(Exception e){toast("No hay selector disponible");}}
     private void direct(){
@@ -120,9 +158,9 @@ public class MainActivity extends Activity {
         if(items.length()>1000)throw new JSONException("Máximo 1000 elementos");
         for(int i=0;i<items.length();i++){JSONObject o=items.getJSONObject(i);String t=o.getString("title").trim(),u=o.getString("url").trim();
             if(t.isEmpty()||!validHttps(u))throw new JSONException("Título o URL inválidos");
-            if(!DEMO.equals(u))imported.add(new Video(t,u,o.optString("description","Catálogo importado"),false));
+            imported.add(new Video(t,u,o.optString("description","Catálogo importado"),DEMO.equals(u)));
         }
-        if(save){while(catalog.size()>1)catalog.remove(catalog.size()-1);prefs.edit().putString("catalog",json).apply();}
+        if(save){catalog.clear();prefs.edit().putString("catalog",json).apply();}
         catalog.addAll(imported);
     }
     private void play(Video v){
