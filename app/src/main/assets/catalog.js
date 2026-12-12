@@ -11,7 +11,14 @@
   const clean=x=>String(x??"").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,5000);
   const imageURL=x=>{try{const u=new URL(x);if(u.protocol==="https:"&&["archive.org","cdn.myanimelist.net","static.tvmaze.com"].some(h=>u.hostname===h||u.hostname.endsWith("."+h)))return u.href}catch(e){}return ""};
   const titleOf={movie:"Película",series:"Serie",anime:"Anime",doc:"Documental"};
-  const sourceName={archive:"Internet Archive",tv:"TVmaze",anime:"Jikan / MyAnimeList"};
+  const sourceName={archive:"Internet Archive",tv:"TVmaze",anime:"Jikan / MyAnimeList",open:"Blender Open Movies",external:"Extensión instalada"};
+  const openFilms=[
+    {key:"open:bunny",source:"open",ty:"movie",title:"Big Buck Bunny",year:"2008",summary:"Cortometraje de animación de Blender Foundation · CC BY 3.0.",genres:["Animación","Comedia"],rating:null,url:"https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",downloadable:true},
+    {key:"open:sintel",source:"open",ty:"movie",title:"Sintel",year:"2010",summary:"Cortometraje de fantasía de Blender Foundation · CC BY 3.0.",genres:["Animación","Fantasía"],rating:null,url:"https://storage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",downloadable:true},
+    {key:"open:steel",source:"open",ty:"movie",title:"Tears of Steel",year:"2012",summary:"Cortometraje de ciencia ficción de Blender Foundation · CC BY 3.0.",genres:["Ciencia ficción"],rating:null,url:"https://storage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",downloadable:true},
+    {key:"open:elephants",source:"open",ty:"movie",title:"Elephants Dream",year:"2006",summary:"Cortometraje de Blender Foundation · CC BY 2.5.",genres:["Animación"],rating:null,url:"https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",downloadable:true}
+  ];
+  const playable=x=>x.source==="archive"||!!x.url;
   function normalize(source,x){
     if(source==="archive"){
       const id=String(x.identifier??"");if(!/^[A-Za-z0-9._-]+$/.test(id))return null;
@@ -48,17 +55,17 @@
   function header(parent,title){const h=make("div","pad");h.style.paddingTop="18px";h.append(make("h1","",title));parent.append(h)}
   function isSaved(x){return saved.some(s=>s.key===x.key)}
   function toggle(x){saved=isSaved(x)?saved.filter(s=>s.key!==x.key):[x,...saved];write(rootKey,saved);toast(isSaved(x)?"Añadida a Guardadas":"Quitada de Guardadas")}
-  function launch(x){if(x.source==="archive"&&window.BankaiNative){BankaiNative.openArchive(x.id,x.title);return}toast("No hay una fuente de reproducción vinculada a este título")}
+  function launch(x){if(playable(x)){window.bankaiPlay(x);return}toast("No hay una fuente de video vinculada a este título")}
   function detail(x){
     const token=++detailGeneration,p=$("#detail");p.replaceChildren();p.classList.add("on");p.scrollTop=0;
     const back=btn("‹",()=>{detailGeneration++;closeDetail()},"back");p.append(back);
     const hero=make("div","dh");setImage(hero,x.image);p.append(hero);
     const body=make("div","pad");body.style.cssText="margin-top:-90px;position:relative";body.append(make("div","tag",titleOf[x.ty]),make("h1","",x.title));
     body.append(make("div","meta",[x.year,x.rating!=null?"★ "+x.rating:"",x.language,x.duration?String(x.duration)+(typeof x.duration==="number"?" min":""):"",...x.genres].filter(Boolean).join(" · ")));
-    const acts=make("div","acts");acts.append(btn(x.source==="archive"?"▶ Reproducir":"Sin fuente de video",()=>launch(x),"btn pri"),btn(isSaved(x)?"✓ Guardada":"＋ Guardar",()=>{toggle(x);detail(x)}));body.append(acts);
-    const syn=make("p","syn x",x.summary||"Sin descripción disponible.");syn.style.marginTop="16px";body.append(syn,make("div","meta","Información: "+sourceName[x.source]));
+    const acts=make("div","acts");acts.append(btn(playable(x)?"▶ Reproducir":"Sin fuente de video",()=>launch(x),"btn pri"),btn(isSaved(x)?"✓ Guardada":"＋ Guardar",()=>{toggle(x);detail(x)}));body.append(acts);
+    const syn=make("p","syn x",x.summary||"Sin descripción disponible.");syn.style.marginTop="16px";body.append(syn,make("div","meta","Información: "+(x.provider||sourceName[x.source]||"Proveedor")));
     if(x.source==="archive")body.append(make("p","real-status","El motor comprobará la licencia y disponibilidad del archivo antes de reproducir."));
-    else body.append(make("p","real-status","Ficha informativa. El catálogo no proporciona el video completo."));
+    else if(!playable(x))body.append(make("p","real-status","Ficha informativa. El catálogo no proporciona el video completo."));
     p.append(body);
     if(x.source==="tv"||x.source==="anime"){
       const sec=section(p,"Episodios"),loading=status(sec,"Cargando episodios…");
@@ -85,11 +92,11 @@
     }
     rowOf(p,"Películas",entries.filter(x=>x.ty==="movie"));rowOf(p,"Series",entries.filter(x=>x.ty==="series"));rowOf(p,"Anime",entries.filter(x=>x.ty==="anime"));
     if(saved.length)rowOf(p,"Mi lista",saved.slice(0,12));
-    const foot=make("div","pad real-status","Catálogos: Internet Archive · TVmaze · Jikan. Las fichas no garantizan disponibilidad de video.");foot.style.marginTop="20px";p.append(foot);
+    const foot=make("div","pad real-status","Catálogos: Internet Archive · Blender Open Movies · TVmaze · Jikan. Las fichas no garantizan disponibilidad de video.");foot.style.marginTop="20px";p.append(foot);
   }
   async function loadHome(){
     renderHome();const res=await Promise.allSettled(["archive","tv","anime"].map(s=>request(s,"")));
-    entries=res.flatMap(x=>x.status==="fulfilled"?x.value:[]);renderHome();
+    entries=[...openFilms,...res.flatMap(x=>x.status==="fulfilled"?x.value:[])];renderHome();
     if(res.some(x=>x.status==="rejected")){const p=$("#home");const x=make("div","pad real-status","Algunos catálogos no respondieron.");x.append(btn("Reintentar",loadHome,"chip"));p.append(x)}
     if(!entries.length){$("#home").querySelector(".empty").textContent="No se pudo cargar el catálogo."}
   }
@@ -102,15 +109,23 @@
     const run=async()=>{const token=++generation;const term=search.trim();if(!term){render(entries.filter(x=>category==="all"||x.ty===category));return}results.replaceChildren();status(results,"Buscando…");
       const sources=category==="all"?["archive","tv","anime"]:category==="movie"?["archive"]:category==="series"?["tv"]:["anime"];
       const res=await Promise.allSettled(sources.map(s=>request(s,term)));if(token!==generation||active!=="explore")return;
-      render(res.flatMap(x=>x.status==="fulfilled"?x.value:[]));if(res.some(x=>x.status==="rejected"))results.append(make("p","pad real-status","Alguna fuente no respondió. Prueba otra vez."));
+      render([...(category==="all"||category==="movie"?openFilms.filter(x=>(x.title+" "+x.genres.join(" ")).toLowerCase().includes(term.toLowerCase())):[]),...res.flatMap(x=>x.status==="fulfilled"?x.value:[])]);if(res.some(x=>x.status==="rejected"))results.append(make("p","pad real-status","Alguna fuente no respondió. Prueba otra vez."));
     };
     input.oninput=()=>{search=input.value;generation++;clearTimeout(searchTimer);searchTimer=setTimeout(run,550)};run();
   }
   function savedPage(){const p=$("#saved");p.replaceChildren();header(p,"Guardadas");if(!saved.length){status(p,"Todavía no tienes títulos guardados.");return}const grid=make("div","grid");saved.forEach(x=>grid.append(card(x)));p.append(grid)}
-  function downloadsPage(){const p=$("#downloads");p.replaceChildren();header(p,"Descargas");status(p,"Las descargas reales se gestionan en el motor nativo.");const box=make("div","pad");box.append(btn("Ver descargas",()=>window.BankaiNative?BankaiNative.openDownloads():toast("Disponible en Android"),"btn pri"));p.append(box)}
+  function downloadsPage(){const p=$("#downloads");p.replaceChildren();header(p,"Descargas");const box=make("div","card");box.id="realDownloads";p.append(box);status(box,"Consultando descargas…");if(window.BankaiNative)BankaiNative.listDownloads();else status(box,"Disponible en Android");}
+  window.bankaiDownloads=list=>{const box=$("#realDownloads");if(!box)return;box.replaceChildren();if(!list.length){status(box,"No tienes descargas.");return}for(const d of list){const line=rl(d.title,d.status===8?"Disponible sin conexión":d.status===16?"Error":d.total>0?Math.round(d.done/d.total*100)+"%":"En espera");if(d.status===8)line.append(btn("▶",()=>window.bankaiPlay({key:d.key,title:d.title,source:"offline"}),"chip"));line.append(btn("Eliminar",()=>confirmDel(()=>BankaiNative.deleteDownload(d.key),1),"chip"));box.append(line)}};
+  setInterval(()=>{if(active==="downloads"&&window.BankaiNative)BankaiNative.listDownloads()},2500);
+  window.bankaiOpenCatalog=async(name,url)=>{
+    go("explore");const p=$("#explore");p.replaceChildren();header(p,name);const load=status(p,"Cargando catálogo…");const t=++generation;
+    try{const doc=await repoFetch(url);if(t!==generation||active!=="explore")return;load.remove();const items=Array.isArray(doc.items)?doc.items:[];const list=items.slice(0,1000).flatMap((v,i)=>{try{let u=validRepoURL(v.url);return [{key:"external:"+url+"#"+i,source:"external",provider:name,ty:"movie",title:clean(v.title)||"Video",summary:clean(v.description),genres:[],url:u,rating:null}]}catch(e){return []}});
+    const field=make("div","search"),input=make("input","");input.placeholder="Buscar en "+name;field.append(input);p.append(field);const grid=make("div","grid");p.append(grid);const draw=()=>{grid.replaceChildren();list.filter(x=>x.title.toLowerCase().includes(input.value.toLowerCase())).slice(0,100).forEach(x=>grid.append(card(x)))};input.oninput=draw;draw();if(!list.length)status(p,"Sin títulos compatibles.");
+    }catch(e){if(t===generation)load.textContent="No se pudo cargar el catálogo: "+e.message;}
+  };
   function profile(){
     const p=$("#profile");p.replaceChildren();header(p,"Perfil");
-    const box=make("div","card");box.style.marginTop="20px";box.append(rl("Bankai Box","Versión 0.6.0 · Android"));p.append(box);
+    const box=make("div","card");box.style.marginTop="20px";box.append(rl("Bankai Box","Versión 0.7.0 · Android"));p.append(box);
     p.append(make("div","lbl","Personalización"));const theme=make("div","card"),tr=rl("Tema","Selecciona la apariencia");tr.append(btn("Cambiar",()=>{sheet("<h2>Tema</h2>");for(const [k,l] of [["dark","Oscuro"],["light","Claro"],["amoled","AMOLED"]])$("#sheet").append(btn(l,()=>{document.documentElement.dataset.theme=k;write("bankai.theme",k);closeSheet()},"btn"));},"chip"));theme.append(tr);p.append(theme);
     p.append(make("div","lbl","Extensiones y proveedores"));const panel=make("div","card");panel.id="repoPanel";p.append(panel);renderRepoPanel();
     p.append(make("div","lbl","Información"));const info=make("div","card");info.append(rl("Catálogos de metadatos","Internet Archive · TVmaze (CC BY-SA) · Jikan / MyAnimeList"),rl("Reproducción","Media3 ExoPlayer · fuentes compatibles y autorizadas"));p.append(info);
