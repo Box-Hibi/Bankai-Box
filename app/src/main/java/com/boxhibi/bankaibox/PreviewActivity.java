@@ -36,6 +36,7 @@ public class PreviewActivity extends Activity {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private String mediaKey="",mediaTitle="",mediaUrl="";
     private boolean ended=false;
+    private final java.util.concurrent.atomic.AtomicLong playRequest=new java.util.concurrent.atomic.AtomicLong();
     private SharedPreferences storage;
     private final Runnable pulse=new Runnable(){public void run(){if(engine!=null)emitState();handler.postDelayed(this,300);}};
     private void js(String call){if(web!=null&&!isDestroyed())web.evaluateJavascript(call,null);}
@@ -127,9 +128,9 @@ public class PreviewActivity extends Activity {
     private class Bridge{
         @JavascriptInterface public void playVideo(String key,String title,String address,long pos){
             if(key==null||key.length()>300||title==null||address==null)return;
-            io.execute(()->{try{validated(address);runOnUiThread(()->{if(!isDestroyed())startVideo(key,title,address,pos);});}catch(Exception e){runOnUiThread(()->js("window.bankaiVideoError&&window.bankaiVideoError("+JSONObject.quote("URL de video inválida")+")"));}});
+            long request=playRequest.incrementAndGet();io.execute(()->{try{validated(address);runOnUiThread(()->{if(!isDestroyed()&&request==playRequest.get())startVideo(key,title,address,pos);});}catch(Exception e){runOnUiThread(()->{if(request==playRequest.get())js("window.bankaiVideoError&&window.bankaiVideoError("+JSONObject.quote("URL de video inválida")+")");});}});
         }
-        @JavascriptInterface public void stopVideo(){runOnUiThread(()->releaseVideo());}
+        @JavascriptInterface public void stopVideo(){playRequest.incrementAndGet();runOnUiThread(()->releaseVideo());}
         @JavascriptInterface public void toggleVideo(){runOnUiThread(()->{if(engine!=null){if(engine.getPlayWhenReady())engine.pause();else{if(engine.getPlaybackState()==Player.STATE_ENDED)engine.seekTo(0);engine.play();}emitState();}});}
         @JavascriptInterface public void seekVideo(long pos){runOnUiThread(()->{if(engine!=null)engine.seekTo(Math.max(0,pos));});}
         @JavascriptInterface public void speedVideo(float speed){runOnUiThread(()->{if(engine!=null&&speed>=.5f&&speed<=2f)engine.setPlaybackSpeed(speed);});}
@@ -145,7 +146,7 @@ public class PreviewActivity extends Activity {
                 JSONObject item=new JSONObject();item.put("id",id);item.put("title",title);reg.put(url,item);storage.edit().putString("downloadRegistry",reg.toString()).apply();js("toast('Descarga iniciada')");sendDownloads();
             }catch(Exception e){js("toast('No se pudo descargar')");}});}catch(Exception e){runOnUiThread(()->js("toast('URL inválida')"));}});
         }
-        @JavascriptInterface public void playDownload(String key){runOnUiThread(()->{
+        @JavascriptInterface public void playDownload(String key){playRequest.incrementAndGet();runOnUiThread(()->{
             JSONObject o=downloadRegistry().optJSONObject(key);if(o==null)return;DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);Uri u=dm.getUriForDownloadedFile(o.optLong("id",-1));
             if(u==null){js("window.bankaiVideoError('Descarga no disponible')");return;}startVideo(key,o.optString("title"),u.toString(),-1);
         });}
@@ -176,5 +177,5 @@ public class PreviewActivity extends Activity {
         if(web!=null)web.evaluateJavascript("(function(){if(document.querySelector('#sheet.on')){closeSheet();return true;}if(document.querySelector('#player.on')){stop();return true;}if(document.querySelector('#detail.on')){closeDetail();return true;}if(!document.querySelector('#home.on')){go('home');return true;}return false;})()",result->{if("false".equals(result))finish();});else super.onBackPressed();
     }
     @Override protected void onStop(){if(engine!=null){saveVideo();engine.pause();}super.onStop();}
-    @Override protected void onDestroy(){handler.removeCallbacks(pulse);releaseVideo();if(cache!=null){cache.release();cache=null;}io.shutdownNow();if(web!=null){web.removeJavascriptInterface("BankaiNative");web.destroy();web=null;}super.onDestroy();}
+    @Override protected void onDestroy(){playRequest.incrementAndGet();handler.removeCallbacks(pulse);releaseVideo();if(cache!=null){cache.release();cache=null;}io.shutdownNow();if(web!=null){web.removeJavascriptInterface("BankaiNative");web.destroy();web=null;}super.onDestroy();}
 }
