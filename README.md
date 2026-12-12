@@ -1,4 +1,4 @@
-# Bankai Box 0.3.0
+# Bankai Box 0.4.0
 
 Reproductor Android independiente, sin anuncios propios ni servidor propio.
 
@@ -15,7 +15,10 @@ Reproductor Android independiente, sin anuncios propios ni servidor propio.
 El endpoint debe devolver JSON con un objeto `items` que contiene una lista de objetos con `title`, `url` (HTTPS directo) y `description` opcional. Utiliza contenido autorizado. Ejemplo en examples/catalog.json.
 
 ## Compilación
-JDK 17, Android SDK 35, Gradle 8.9. `gradle :app:assembleDebug`. Descargar el artefacto Bankai-Box-0.3.0 en Actions.
+JDK 17, Android SDK 35, Gradle 8.9. `gradle :app:assembleDebug`. Descargar el artefacto Bankai-Box-0.4.0 en Actions.
 
 ## Créditos
 AndroidX Media3, Internet Archive (licencias individuales), Blender Foundation: Sintel y Big Buck Bunny (CC BY 3.0), Tears of Steel (CC BY 3.0), Elephants Dream (CC BY 2.5), Spring (CC BY 4.0). Archivos de Blender y Wikimedia Commons.
+
+## Repositorios externos de extensiones
+En Explorar → Extensiones → Añadir repositorio, introduce un índice HTTPS JSON compatible. Formato: `{"schemaVersion":1,"extensions":[{"id":"mi-catalogo","name":"Mi catálogo","description":"Películas autorizadas","catalog":"https://example.org/catalog.json"}]}`. Cada catálogo devuelve el formato `items` indicado arriba. Se pueden instalar, desinstalar, buscar y actualizar descripciones de proveedores, sin ejecutar código remoto. No hay compatibilidad con extensiones binarias de otras aplicaciones ni extractores HTML.
