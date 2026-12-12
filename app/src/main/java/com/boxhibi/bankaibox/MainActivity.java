@@ -142,6 +142,21 @@ public class MainActivity extends Activity {
                 if(extensions)tile(body,names[i],desc[i]+(enabled?" · Instalada":" · Disponible"),enabled?"Desinstalar":"Instalar",()->{prefs.edit().putBoolean("extension:"+ids[j],!installed(ids[j])).apply();exploreTab(true);});
                 else tile(body,names[i],desc[i],"Abrir",open[i]);
             }
+            JSONArray remote=extensionIndex();
+            for(int i=0;i<remote.length();i++){
+                JSONObject item=remote.optJSONObject(i);if(item==null)continue;
+                String key=item.optString("key"),name=item.optString("name"),description=item.optString("description"),url=item.optString("catalog");
+                boolean enabled=prefs.getBoolean("remoteExtension:"+key,false);
+                if(!(name+" "+description).toLowerCase(Locale.ROOT).contains(term)||(!extensions&&!enabled))continue;
+                if(extensions)tile(body,name,description+(enabled?" · Instalada":" · Disponible"),enabled?"Desinstalar":"Instalar",()->{
+                    prefs.edit().putBoolean("remoteExtension:"+key,!prefs.getBoolean("remoteExtension:"+key,false)).apply();exploreTab(true);
+                });
+                else tile(body,name,description,"Explorar",()->browseExternal(name,url));
+            }
+            if(extensions&&term.isEmpty()){
+                add(body,button("Añadir repositorio de extensiones",this::repositoryDialog));
+                add(body,button("Actualizar repositorios",this::refreshRepositories));
+            }
             if(!extensions){
                 JSONArray list=sourceList();for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;String name=item.optString("name"),url=item.optString("url");boolean direct=item.optBoolean("direct");if(!name.toLowerCase(Locale.ROOT).contains(term))continue;
                     tile(body,name,direct?"Video directo":"Catálogo JSON","Abrir",()->{if(direct)play(new Video(name,url,"Fuente personal",false));else loadRemoteCatalog(url);});
@@ -151,6 +166,80 @@ public class MainActivity extends Activity {
             if(body.getChildCount()==0)add(body,text("Sin resultados",15,MUTED));
         };
         filter.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){draw.run();}public void afterTextChanged(Editable e){}});draw.run();navigation();
+    }
+    private JSONArray extensionIndex(){
+        try{return new JSONArray(prefs.getString("extensionIndex","[]"));}catch(JSONException e){return new JSONArray();}
+    }
+    private JSONArray repositoryList(){
+        try{return new JSONArray(prefs.getString("extensionRepositories","[]"));}catch(JSONException e){return new JSONArray();}
+    }
+    private void repositoryDialog(){
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("https://.../extensions.json");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this).setTitle("Añadir repositorio").setMessage("Introduce un índice HTTPS de extensiones Bankai Box. Solo se instalan descripciones JSON de catálogos compatibles; no se ejecuta código remoto.").setView(input).setNegativeButton("Cancelar",null).setPositiveButton("Añadir",(d,w)->importRepository(input.getText().toString().trim(),false)).show();
+    }
+    private void refreshRepositories(){
+        JSONArray repos=repositoryList();if(repos.length()==0){toast("No hay repositorios añadidos");return;}
+        String[] labels=new String[repos.length()];for(int i=0;i<labels.length;i++)labels[i]=repos.optString(i);
+        new AlertDialog.Builder(this).setTitle("Repositorios").setItems(labels,(d,w)->new AlertDialog.Builder(this).setTitle(labels[w]).setPositiveButton("Actualizar",(a,b)->importRepository(labels[w],true)).setNeutralButton("Eliminar",(a,b)->removeRepository(labels[w])).setNegativeButton("Cancelar",null).show()).setNegativeButton("Cerrar",null).show();
+    }
+    private void removeRepository(String url){
+        JSONArray repos=repositoryList(),index=extensionIndex(),nextRepos=new JSONArray(),nextIndex=new JSONArray();
+        for(int i=0;i<repos.length();i++)if(!url.equals(repos.optString(i)))nextRepos.put(repos.optString(i));
+        SharedPreferences.Editor editor=prefs.edit();
+        for(int i=0;i<index.length();i++){JSONObject item=index.optJSONObject(i);if(item==null)continue;if(url.equals(item.optString("repository")))editor.remove("remoteExtension:"+item.optString("key"));else nextIndex.put(item);}
+        editor.putString("extensionRepositories",nextRepos.toString()).putString("extensionIndex",nextIndex.toString()).apply();exploreTab(true);
+    }
+    private void importRepository(String url,boolean update){
+        if(!validHttps(url)){toast("URL HTTPS inválida");return;}
+        long token=++screenToken;
+        ProgressDialog progress=ProgressDialog.show(this,"Extensiones","Consultando repositorio…",true,true,d->{screenToken++;});
+        network.execute(()->{
+            try{
+                JSONObject doc=fetchJson(url,1024*1024);
+                if(doc.optInt("schemaVersion")!=1)throw new IOException("Formato de repositorio incompatible");
+                JSONArray entries=doc.getJSONArray("extensions"),validated=new JSONArray();HashSet<String> ids=new HashSet<>();
+                if(entries.length()>500)throw new IOException("Máximo 500 extensiones por repositorio");
+                for(int i=0;i<entries.length();i++){
+                    JSONObject e=entries.getJSONObject(i);String id=e.getString("id"),name=e.getString("name").trim(),catalogUrl=e.getString("catalog");
+                    if(!id.matches("[A-Za-z0-9._-]{1,80}")||!ids.add(id)||name.isEmpty()||!validHttps(catalogUrl))throw new IOException("Extensión inválida");
+                    JSONObject item=new JSONObject();item.put("key",url+"#"+id);item.put("name",name);item.put("description",e.optString("description","Catálogo externo"));item.put("catalog",catalogUrl);item.put("repository",url);validated.put(item);
+                }
+                runOnUiThread(()->{if(!visible(token))return;progress.dismiss();
+                    JSONArray old=extensionIndex(),next=new JSONArray(),repos=repositoryList();boolean exists=false;
+                    for(int i=0;i<repos.length();i++)if(url.equals(repos.optString(i)))exists=true;
+                    if(!exists)repos.put(url);
+                    for(int i=0;i<old.length();i++){JSONObject e=old.optJSONObject(i);if(e!=null&&!url.equals(e.optString("repository")))next.put(e);}
+                    for(int i=0;i<validated.length();i++)next.put(validated.optJSONObject(i));
+                    prefs.edit().putString("extensionIndex",next.toString()).putString("extensionRepositories",repos.toString()).apply();
+                    exploreTab(true);toast(validated.length()+" extensiones disponibles");
+                });
+            }catch(Exception e){runOnUiThread(()->{if(visible(token)){progress.dismiss();toast("Repositorio incompatible o inaccesible: "+e.getMessage());}});}
+        });
+    }
+    private void browseExternal(String name,String url){
+        page(name,"explore");
+        EditText filter=new EditText(this);filter.setSingleLine(true);filter.setHint("Buscar películas, series o anime");filter.setTextColor(TEXT);filter.setHintTextColor(MUTED);add(root,filter);
+        LinearLayout body=scrollBody();add(body,text("Cargando catálogo…",16,MUTED));navigation();
+        long token=++screenToken;
+        network.execute(()->{
+            try{
+                JSONArray items=fetchJson(url,8*1024*1024).getJSONArray("items");ArrayList<Video> videos=new ArrayList<>();
+                if(items.length()>10000)throw new IOException("Catálogo demasiado grande");
+                for(int i=0;i<items.length();i++){JSONObject item=items.optJSONObject(i);if(item==null)continue;
+                    String title=item.optString("title"),video=item.optString("url"),desc=item.optString("description","");
+                    if(!title.isEmpty()&&validHttps(video))videos.add(new Video(title,video,desc,false));
+                }
+                runOnUiThread(()->{
+                    if(!visible(token))return;
+                    Runnable draw=()->{body.removeAllViews();String term=filter.getText().toString().toLowerCase(Locale.ROOT).trim();int count=0;
+                        for(Video v:videos){if(!(v.title+" "+v.description).toLowerCase(Locale.ROOT).contains(term))continue;if(count++>=100){add(body,text("Refina la búsqueda para ver más resultados.",13,MUTED));break;}tile(body,v.title,v.description,"Reproducir",()->play(v));}
+                        if(count==0)add(body,text("No se encontraron títulos.",15,MUTED));
+                    };
+                    filter.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){draw.run();}public void afterTextChanged(Editable e){}});draw.run();
+                });
+            }catch(Exception e){runOnUiThread(()->{if(visible(token)){body.removeAllViews();add(body,text("No se pudo cargar el catálogo: "+e.getMessage(),15,MUTED));add(body,button("Reintentar",()->browseExternal(name,url)));}});}
+        });
     }
     private void browseBlender(){
         page("Animación y cortometrajes","explore");LinearLayout body=scrollBody();
